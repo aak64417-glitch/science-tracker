@@ -411,6 +411,7 @@
 <div class="modal-overlay" id="columnsModal">
   <div class="modal-box">
     <h3>↔️ تقليل أو زيادة خانات التقييم</h3>
+    <div style="text-align:center;font-weight:bold;color:#1565c0;margin:-4px 0 8px;">الفصل: <span id="columnsClassLabel"></span></div>
     <div class="config-note">
       مجموع أعمال السنة /40 (والاختبار مستقل /20): <b>المشاركة /10</b>، <b>الواجبات /10</b>، <b>المهام /20</b>؛ <b>الاختبارات /20 مستقلة</b>.
       عند تغيير عدد الخانات يُعاد وزن مجموع القسم تلقائيًا، ولا تُحذف درجات الخانات المخفية؛ فإذا زدت العدد لاحقًا ستظهر بياناتها من جديد.
@@ -421,6 +422,7 @@
       <div class="column-config-row"><label>خانات المهام الأدائية</label><button class="count-btn" data-target="cfgTasks" data-delta="-1">−</button><input id="cfgTasks" type="number" min="1" max="10" inputmode="numeric"><button class="count-btn" data-target="cfgTasks" data-delta="1">+</button></div>
       <div class="column-config-row"><label>خانات الاختبارات</label><button class="count-btn" data-target="cfgExams" data-delta="-1">−</button><input id="cfgExams" type="number" min="1" max="5" inputmode="numeric"><button class="count-btn" data-target="cfgExams" data-delta="1">+</button></div>
     </div>
+    <label style="display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:14px;cursor:pointer;"><input type="checkbox" id="cfgApplyAll" style="width:20px;height:20px;"> تطبيق نفس العدد على جميع فصول هذا الصف (اتركه بدون تحديد ليتغير هذا الفصل فقط)</label>
     <div class="modal-actions">
       <button class="abtn b-keypad" id="cancelColumnsBtn" style="background:#607d8b;">إلغاء</button>
       <button class="abtn b-columns" id="saveColumnsBtn">حفظ عدد الخانات</button>
@@ -1134,7 +1136,20 @@ tryRecoverFromIDB();
 /* ============ أدوات حسابية ============ */
 function num(v){ var n=parseFloat(v); return isNaN(n)?0:n; }
 function sumArr(arr){ var s=0; for(var i=0;i<arr.length;i++) s+=num(arr[i]); return s; }
-function cfg(){ state.meta.columns=normalizeColumnConfig(state.meta.columns); return state.meta.columns; }
+var CFG_CLASS_OVERRIDE=null;
+function classColumnsKey(classKey){ return state.meta.grade+"|"+state.meta.semester+"|"+classKey; }
+function cfgFor(classKey){
+  state.meta.columns=normalizeColumnConfig(state.meta.columns);
+  if(!state.meta.classColumns || typeof state.meta.classColumns!=="object") state.meta.classColumns={};
+  var k=classColumnsKey(classKey), own=state.meta.classColumns[k];
+  if(own){ state.meta.classColumns[k]=normalizeColumnConfig(own); return state.meta.classColumns[k]; }
+  return state.meta.columns;
+}
+function setClassColumns(classKey, conf){
+  if(!state.meta.classColumns || typeof state.meta.classColumns!=="object") state.meta.classColumns={};
+  state.meta.classColumns[classColumnsKey(classKey)]=normalizeColumnConfig(conf);
+}
+function cfg(){ return cfgFor(CFG_CLASS_OVERRIDE || currentClass); }
 function fmtScore(v){
   var n=Math.round((num(v)+Number.EPSILON)*100)/100;
   if(Math.abs(n-Math.round(n))<0.000001) return String(Math.round(n));
@@ -1502,23 +1517,19 @@ function deleteAssessmentColumn(kind, idx){
   }
   if(idx<0 || idx>=count) return;
   openConfirm("سيتم حذف عمود "+meta.label+" رقم "+(idx+1)+" وجميع القيم الموجودة فيه، ثم تتحرك الأعمدة التالية لليسار. هل تريد المتابعة؟", function(){
-    GRADES.forEach(function(gradeKey){
-      SEMESTERS.forEach(function(semesterKey){
-        CLASSES.forEach(function(classKey){
-          var classObj=state.grades && state.grades[gradeKey] && state.grades[gradeKey][semesterKey] && state.grades[gradeKey][semesterKey][classKey];
-          if(!classObj || !Array.isArray(classObj.students)) return;
-          classObj.students.forEach(function(s){
-            ["1","2"].forEach(function(pk){
-              var arr=s.periods && s.periods[pk] ? s.periods[pk][meta.arr] : null;
-              if(!Array.isArray(arr)) return;
-              arr.splice(idx,1);
-              arr.push("");
-            });
-          });
+    var classObj=state.classes && state.classes[currentClass];
+    if(classObj && Array.isArray(classObj.students)){
+      classObj.students.forEach(function(s){
+        ["1","2"].forEach(function(pk){
+          var arr=s.periods && s.periods[pk] ? s.periods[pk][meta.arr] : null;
+          if(!Array.isArray(arr)) return;
+          arr.splice(idx,1);
+          arr.push("");
         });
       });
-    });
-    state.meta.columns[meta.key]=count-1;
+    }
+    var newConf=Object.assign({}, c); newConf[meta.key]=count-1;
+    setClassColumns(currentClass, newConf);
     selectedRows={};
     save(false);
     renderAll();
@@ -1706,6 +1717,7 @@ function buildAnalysisRecords(scope){
   keys.forEach(function(classKey){
     var obj=state.classes[classKey];
     if(!obj||!Array.isArray(obj.students)) return;
+    CFG_CLASS_OVERRIDE=classKey;
     obj.students.forEach(function(s,idx){
       if(!s.name || !s.name.trim()) return;
       var recorded=hasAnyRecordedScore(s), total=studentTotal(s), lev=recorded?levelInfo(total):{label:"غير مرصود",key:"unscored",cls:"unscored"};
@@ -1716,6 +1728,7 @@ function buildAnalysisRecords(scope){
       });
     });
   });
+  CFG_CLASS_OVERRIDE=null;
   return records;
 }
 function sectionMetric(records,key,maxScore,flag){
@@ -2595,6 +2608,8 @@ function openColumnsModal(){
   document.getElementById("cfgHomework").value=c.homework;
   document.getElementById("cfgTasks").value=c.tasks;
   document.getElementById("cfgExams").value=c.exams;
+  var tEl=document.getElementById("columnsClassLabel"); if(tEl) tEl.textContent=fullClassDisplay(currentClass)+" — "+state.meta.semester;
+  var allEl=document.getElementById("cfgApplyAll"); if(allEl) allEl.checked=false;
   document.getElementById("columnsModal").classList.add("open");
 }
 document.getElementById("columnsBtn").onclick=openColumnsModal;
@@ -2608,17 +2623,20 @@ document.querySelectorAll(".count-btn").forEach(function(btn){
   };
 });
 document.getElementById("saveColumnsBtn").onclick=function(){
-  state.meta.columns=normalizeColumnConfig({
+  var conf=normalizeColumnConfig({
     participation:document.getElementById("cfgParticipation").value,
     homework:document.getElementById("cfgHomework").value,
     tasks:document.getElementById("cfgTasks").value,
     exams:document.getElementById("cfgExams").value
   });
+  var allEl=document.getElementById("cfgApplyAll"), applyAll=!!(allEl && allEl.checked);
+  if(applyAll){ CLASSES.forEach(function(k){ setClassColumns(k, conf); }); }
+  else { setClassColumns(currentClass, conf); }
   save(false);
   selectedRows={};
   renderAll();
   document.getElementById("columnsModal").classList.remove("open");
-  showToastMsg("✓ تم تحديث عدد الخانات مع بقاء الدرجة النهائية 60", false);
+  showToastMsg(applyAll ? "✓ تم تحديث عدد الخانات لجميع فصول هذا الصف" : "✓ تم تحديث عدد الخانات لفصل "+classDisplay(currentClass)+" فقط", false);
 };
 
 /* ============ الإعدادات ============ */
