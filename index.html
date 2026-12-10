@@ -2874,7 +2874,9 @@ try{
     var o=load(),out=[];
     Object.keys(o.days).sort().forEach(function(d){
       Object.keys(o.days[d]||{}).forEach(function(c){
-        var names=Object.keys(o.days[d][c]||{}); if(!names.length||o.sent[d+"|"+c]) return;
+        if(o.sent[d+"|"+c]) return;
+        /* كل طالب يُعلَّم وحده بعد نقله، فمن شارك بعد النقل في اليوم نفسه يُنقل لاحقًا دون تكرار من نُقل */
+        var names=Object.keys(o.days[d][c]||{}).filter(function(nm){return !o.sent[d+"|"+c+"|"+nm];}); if(!names.length) return;
         var t=target(c); out.push({d:d,c:c,t:t,names:names});
       });
     });
@@ -2897,7 +2899,8 @@ try{
     var o=jget(SRC),mine=jget(SENT),done=0;o.sent=o.sent||{};
     plans.forEach(function(r){
       if(r.it.t){var list=studentsOf(r.it.t),cnt=colsOf(r.it.t),used={};r.ok.forEach(function(x){if(used[x.i])return;used[x.i]=1;var p=list[x.i].periods[ACTIVE_PERIOD].p;for(var k=0;k<cnt;k++){if(p[k]===null||p[k]===undefined||String(p[k]).trim()===""){p[k]=1;done++;return;}}});}
-      o.sent[r.it.d+"|"+r.it.c]=Date.now();mine[r.it.d+"|"+r.it.c]=Date.now();
+      var ts=Date.now(),mark=function(nm){o.sent[r.it.d+"|"+r.it.c+"|"+nm]=ts;mine[r.it.d+"|"+r.it.c+"|"+nm]=ts;};
+      r.it.names.forEach(function(nm){if(r.miss.indexOf(nm)<0)mark(nm);});
     });
     try{if(o.days)localStorage.setItem(SRC,JSON.stringify(o));localStorage.setItem(SENT,JSON.stringify(mine));}catch(e){}
     save(false,true); renderAll();
