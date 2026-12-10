@@ -2833,7 +2833,26 @@ try{
   function n(x){return String(x).replace(/\d/g,function(d){return AR[d];});}
   function norm(s){return String(s||"").replace(/[ً-ْـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g,"");}
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
-  function load(){try{var o=JSON.parse(localStorage.getItem(SRC)||"{}");o.days=o.days||{};o.sent=o.sent||{};return o;}catch(e){return {days:{},sent:{}};}}
+  /* على الآيباد يكون لكل تطبيق مثبّت تخزين مستقل، فتصل المشاركات بالنسخ واللصق إلى «صندوق الوارد» الخاص بالسجل */
+  var INBOX="st_part_inbox_v1", SENT="st_part_sent_v1";
+  function jget(k){try{return JSON.parse(localStorage.getItem(k)||"{}")||{};}catch(e){return {};}}
+  function load(){
+    var a=jget(SRC),b=jget(INBOX),mine=jget(SENT),o={days:{},sent:{}};
+    [a.days||{},b.days||{}].forEach(function(D){Object.keys(D).forEach(function(d){Object.keys(D[d]||{}).forEach(function(c){var t=(o.days[d]=o.days[d]||{})[c]=o.days[d][c]||{};Object.keys(D[d][c]||{}).forEach(function(nm){t[nm]=D[d][c][nm];});});});});
+    [a.sent||{},mine].forEach(function(S){Object.keys(S).forEach(function(k){o.sent[k]=S[k];});});
+    return o;
+  }
+  function decode(txt){
+    var m=String(txt||"").match(/DURUS-PARTS:([A-Za-z0-9+\/=_-]+)/); if(!m) return null;
+    try{var b=m[1].replace(/-/g,"+").replace(/_/g,"/");var j=decodeURIComponent(escape(atob(b)));var o=JSON.parse(j);return o&&o.days?o:null;}catch(e){return null;}
+  }
+  function addInbox(o){
+    var b=jget(INBOX);b.days=b.days||{};var k=0;
+    Object.keys(o.days).forEach(function(d){Object.keys(o.days[d]||{}).forEach(function(c){var t=(b.days[d]=b.days[d]||{})[c]=b.days[d][c]||{};Object.keys(o.days[d][c]||{}).forEach(function(nm){t[nm]=o.days[d][c][nm];k++;});});});
+    var ks=Object.keys(b.days).sort();while(ks.length>90)delete b.days[ks.shift()];
+    try{localStorage.setItem(INBOX,JSON.stringify(b));}catch(e){}
+    return k;
+  }
   function dayLabel(k){try{var p=k.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]);return d.toLocaleDateString("ar-SA-u-ca-gregory-nu-arab",{weekday:"long",day:"numeric",month:"long"});}catch(e){return k;}}
   /* مفتاح الفصل في الدروس «٢/٣» = الفصل ٢ من الصف الثالث → في السجل: الصف الثالث، المفتاح "2/1" */
   function target(clsKey){
@@ -2875,22 +2894,29 @@ try{
     });
   }
   function apply(plans){
-    var o=load(),done=0;
+    var o=jget(SRC),mine=jget(SENT),done=0;o.sent=o.sent||{};
     plans.forEach(function(r){
       if(r.it.t){var list=studentsOf(r.it.t),cnt=colsOf(r.it.t),used={};r.ok.forEach(function(x){if(used[x.i])return;used[x.i]=1;var p=list[x.i].periods[ACTIVE_PERIOD].p;for(var k=0;k<cnt;k++){if(p[k]===null||p[k]===undefined||String(p[k]).trim()===""){p[k]=1;done++;return;}}});}
-      o.sent[r.it.d+"|"+r.it.c]=Date.now();
+      o.sent[r.it.d+"|"+r.it.c]=Date.now();mine[r.it.d+"|"+r.it.c]=Date.now();
     });
-    try{localStorage.setItem(SRC,JSON.stringify(o));}catch(e){}
+    try{if(o.days)localStorage.setItem(SRC,JSON.stringify(o));localStorage.setItem(SENT,JSON.stringify(mine));}catch(e){}
     save(false,true); renderAll();
     showToastMsg("✓ نُقلت "+n(done)+" مشاركة إلى خانات المشاركة ("+periodLabel()+")",false);
   }
   var css=document.createElement("style");
   css.textContent=".pi-bg{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:99999;display:grid;place-items:center;direction:rtl}.pi-pn{width:min(860px,94vw);max-height:90vh;overflow:auto;background:#fff;border-radius:18px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,.35);font-family:inherit}.pi-pn h2{margin:0 0 6px;color:#0f766e}.pi-note{background:#f1f5f9;border-radius:10px;padding:8px 12px;font-weight:bold;color:#334155;font-size:14px;margin:8px 0}.pi-it{border:2px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin:8px 0}.pi-it h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center}.pi-ok{color:#166534}.pi-miss{color:#b91c1c}.pi-full{color:#b45309}.pi-row{display:flex;gap:10px;justify-content:flex-start;margin-top:12px;flex-wrap:wrap}.pi-banner{position:fixed;bottom:16px;left:16px;z-index:9999;background:#0f766e;color:#fff;border:0;border-radius:14px;padding:12px 18px;font-weight:bold;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer;font-family:inherit}";
   document.head.appendChild(css);
+  var PASTE='<div class="pi-note">📋 في الدرس: «📊 المشاركون» ← «📋 انسخ المشاركات للسجل»، ثم اضغط هنا «لصق». وإن لم يعمل اللصق التلقائي فالصق النص في المربع.</div><div class="pi-row"><button class="abtn b-import" data-p>📋 لصق المشاركات المنسوخة</button></div><textarea data-ta placeholder="أو الصق هنا النص المنسوخ من الدرس (يبدأ بـ DURUS-PARTS)" style="width:100%;min-height:54px;margin-top:8px;border-radius:10px;border:2px solid #cbd5e1;padding:8px;font-family:inherit;direction:ltr"></textarea>';
+  function take(txt,bg){var o=decode(txt);if(!o){showToastMsg("النص المنسوخ غير صالح. انسخه من جديد من زر «📊 المشاركون» في الدرس.",true);return;}var k=addInbox(o);bg.remove();banner();showToastMsg("✓ وصلت المشاركات من الدروس ("+n(k)+")",false);open();}
+  function wirePaste(bg){
+    var pb=bg.querySelector("[data-p]"),ta=bg.querySelector("[data-ta]");
+    if(pb)pb.onclick=function(){if(navigator.clipboard&&navigator.clipboard.readText){navigator.clipboard.readText().then(function(t){take(t,bg);},function(){ta&&ta.focus();showToastMsg("الصق النص في المربع (اضغط مطولًا ثم «لصق»)",true);});}else{ta&&ta.focus();}};
+    if(ta)ta.oninput=function(){if(/DURUS-PARTS:/.test(ta.value))take(ta.value,bg);};
+  }
   function open(){
     var items=pending();
     var bg=document.createElement("div");bg.className="pi-bg";
-    if(!items.length){bg.innerHTML='<div class="pi-pn"><h2>📥 مشاركات الدروس</h2><div class="pi-note">لا توجد مشاركات جديدة لم تُنقل. تُسجَّل المشاركات من زر «📊 المشاركون» داخل الدروس التفاعلية.</div><div class="pi-row"><button class="abtn b-keypad" data-x>إغلاق</button></div></div>';}
+    if(!items.length){bg.innerHTML='<div class="pi-pn"><h2>📥 مشاركات الدروس</h2><div class="pi-note">لا توجد مشاركات جديدة لم تُنقل.</div>'+PASTE+'<div class="pi-row"><button class="abtn b-keypad" data-x>إغلاق</button></div></div>';}
     else{
       var P=plan(items),tot=0;P.forEach(function(r){tot+=r.ok.length;});
       bg.innerHTML='<div class="pi-pn"><h2>📥 نقل مشاركات الدروس</h2><div class="pi-note">كل يوم شارك فيه الطالب = درجة ١ في أول خانة مشاركة فارغة · '+esc(periodLabel())+' · '+esc(state.meta.semester)+'. حدّد الأيام المطلوبة ثم اضغط «نقل».</div>'+
@@ -2898,9 +2924,10 @@ try{
           (r.ok.length?'<div class="pi-ok">✔ يُنقل ('+n(r.ok.length)+'): '+r.ok.map(function(x){return esc(x.name);}).join("، ")+'</div>':'')+
           (r.full.length?'<div class="pi-full">⚠ خانات المشاركة ممتلئة: '+r.full.map(esc).join("، ")+'</div>':'')+
           (r.miss.length?'<div class="pi-miss">✗ لم يُعثر عليه في السجل (تحقق من كتابة الاسم): '+r.miss.map(esc).join("، ")+'</div>':'')+'</div>';}).join("")+
-        '<div class="pi-row"><button class="abtn b-analysis" data-go>📥 نقل ('+n(tot)+' مشاركة)</button><button class="abtn b-keypad" data-x>إلغاء</button></div></div>';
+        '<div class="pi-row"><button class="abtn b-analysis" data-go>📥 نقل ('+n(tot)+' مشاركة)</button><button class="abtn b-keypad" data-x>إلغاء</button></div><details style="margin-top:10px"><summary style="cursor:pointer;font-weight:bold">📋 إضافة مشاركات منسوخة من درس آخر</summary>'+PASTE+'</details></div>';
       bg.querySelector("[data-go]").onclick=function(){var sel=[];bg.querySelectorAll("input[data-i]").forEach(function(c){if(c.checked)sel.push(P[+c.dataset.i]);});if(!sel.length)return;apply(sel);bg.remove();banner();};
     }
+    wirePaste(bg);
     bg.querySelectorAll("[data-x]").forEach(function(b){b.onclick=function(){bg.remove();};});
     bg.onclick=function(e){if(e.target===bg)bg.remove();};
     document.body.appendChild(bg);
@@ -2914,7 +2941,9 @@ try{
   }
   var bar=document.querySelector(".action-bar");
   if(bar){var b=document.createElement("button");b.className="abtn b-analysis";b.id="lessonPartsBtn";b.type="button";b.textContent="📥 مشاركات الدروس";b.onclick=open;var ref=document.getElementById("analysisBtn");bar.insertBefore(b,ref||null);}
-  setTimeout(function(){banner();if(/[?&]parts=1/.test(location.search))open();},800);
+  setTimeout(function(){
+    var h=decode(decodeURIComponent(location.hash||""));if(h){addInbox(h);try{history.replaceState(null,"",location.pathname+location.search);}catch(e){}}
+    banner();if(h||/[?&]parts=1/.test(location.search))open();},800);
   window.addEventListener("storage",function(e){if(e.key===SRC)banner();});
   window.addEventListener("focus",banner);
 })();
