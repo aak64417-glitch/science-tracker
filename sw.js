@@ -1,4 +1,4 @@
-const CACHE_NAME = "science-tracker-v26-lesson-parts-per-student";
+const CACHE_NAME = "science-tracker-v27-name-fix";
 const ASSETS = [
   "./",
   "./index.html",

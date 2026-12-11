@@ -743,9 +743,12 @@ function normalizeArray(arr, len){
   while(out.length < len) out.push("");
   return out.map(function(v){ return (v===null || v===undefined) ? "" : v; });
 }
+/* تصحيح الياء المكتوبة ألفًا مقصورة في آخر الكلمة (على ← علي، العطافى ← العطافي) مع استثناء مصطفى وموسى وعيسى ويحيى ونحوها */
+var AR_KEEP_ALEF=" مصطفى موسى عيسى يحيى مرتضى مجتبى مرتجى مثنى مولى اعلى أعلى هدى ضحى منى ليلى سلمى نجوى رضوى بشرى لبنى يسرى ذكرى نهى سلوى علا ";
+function fixArName(n){return String(n).split(/(\s+)/).map(function(w){if(!/ى$/.test(w))return w;var bare=w.replace(/^(ال|آل)/,"");if(AR_KEEP_ALEF.indexOf(" "+w+" ")>=0||AR_KEEP_ALEF.indexOf(" "+bare+" ")>=0)return w;return w.slice(0,-1)+"ي";}).join("");}
 function normalizeStudent(s){
   s=s||{};
-  var name=(s.name===null || s.name===undefined) ? "" : String(s.name);
+  var name=(s.name===null || s.name===undefined) ? "" : fixArName(String(s.name));
   var periods;
   if(s.periods && typeof s.periods==="object"){
     periods={"1":normalizePeriodScores(s.periods["1"]),"2":normalizePeriodScores(s.periods["2"])};
