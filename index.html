@@ -2964,8 +2964,13 @@ try{
      في الفصل الدراسي والفترة المختارين في الدرس. ما رُصد محفوظ داخل بيانات السجل نفسها (state.meta.parts)
      فلا تتكرر الدرجة حتى بعد الاسترجاع من نسخة احتياطية. العنوان والمفتاح على هذا الجهاز فقط. */
   var LINK="st_link_v1", lstate="", lbusy=false, lt=0, URLRE=/^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/;
-  function lget(){var l=jget(LINK);return l.k?l:null;}
-  function lset(l){try{localStorage.setItem(LINK,JSON.stringify(l));}catch(e){}}
+  /* التخزين المحلي قد يكون ممتلئًا فيضيع المفتاح بصمت: نحفظ الربط أيضًا في IndexedDB وفي الذاكرة */
+  var LMEM=null,SIDE="durus-link-v1";
+  function lget(){if(LMEM)return LMEM;var l=jget(LINK);return l.k?(LMEM=l):null;}
+  function lset(l){LMEM=l;var t=JSON.stringify(l);try{localStorage.setItem(LINK,t);}catch(e){}idbSet(LINK,t);
+    if(l.u)try{localStorage.setItem(SIDE,JSON.stringify({u:l.u,k:l.k}));}catch(e){}}   /* إن كانت الدروس تعمل في المتصفح نفسه تُربط تلقائيًا */
+  function ldel(){LMEM=null;try{localStorage.removeItem(LINK);localStorage.removeItem(SIDE);}catch(e){}idbSet(LINK,"");}
+  function lready(cb){if(lget()){cb();return;}var d=false,go=function(v){if(d)return;d=true;if(!LMEM&&v)try{var l=JSON.parse(v);if(l&&l.k)LMEM=l;}catch(e){}cb();};idbGet(LINK,go);setTimeout(go,1500);}
   function newKey(){var a=new Uint8Array(18);crypto.getRandomValues(a);return Array.prototype.map.call(a,function(x){return ("0"+x.toString(16)).slice(-2);}).join("");}
   function scriptCode(k){return [
     "/* صندوق مشاركات الدروس — أ. علي البقاشي */",
@@ -3048,7 +3053,8 @@ try{
   function pullSoon(ms){clearTimeout(lt);lt=setTimeout(function(){pull();},ms);}
   function copy(t,ok){var fb=function(){var a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;top:0;opacity:0";document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,t.length);try{document.execCommand("copy");ok();}catch(e){}a.remove();};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,fb);else fb();}
   function linkCode(l){return "DURUS-LINK:"+btoa(unescape(encodeURIComponent(JSON.stringify({u:l.u,k:l.k}))));}
-  function linkPanel(){
+  function linkPanel(){lready(linkPanel2);}
+  function linkPanel2(){
     var l=lget();if(!l){l={k:newKey()};lset(l);}
     var bg=document.createElement("div");bg.className="pi-bg";
     var step=function(i,t){return '<div class="pi-it"><h3><b style="background:#0f766e;color:#fff;border-radius:50%;width:28px;height:28px;display:inline-grid;place-items:center">'+n(i)+'</b> '+t+'</div>';};
@@ -3060,7 +3066,7 @@ try{
         '<div class="pi-row"><button class="abtn b-analysis" data-cl>📋 نسخ رمز الربط</button><button class="abtn b-import" data-now>🔄 تحديث الآن</button><button class="abtn b-keypad" data-x>إغلاق</button><button class="abtn" style="background:#b91c1c;color:#fff" data-un>إلغاء الربط</button></div></div>';
       bg.querySelector("[data-cl]").onclick=function(){var b=this;copy(linkCode(l),function(){b.textContent="✓ نُسخ رمز الربط";});};
       bg.querySelector("[data-now]").onclick=function(){bg.remove();pull(true);};
-      bg.querySelector("[data-un]").onclick=function(){if(!confirm("إلغاء الربط الآلي؟ الدرجات المرصودة تبقى كما هي."))return;try{localStorage.removeItem(LINK);}catch(e){}lstate="";bg.remove();};
+      bg.querySelector("[data-un]").onclick=function(){if(!confirm("إلغاء الربط الآلي؟ الدرجات المرصودة تبقى كما هي."))return;ldel();lstate="";bg.remove();};
     }else{
       bg.innerHTML='<div class="pi-pn"><h2>🔗 تفعيل الربط الآلي (مرة واحدة فقط)</h2>'+
         step(1,'انسخ كود الصندوق:</h3><div class="pi-row"><button class="abtn b-analysis" data-cs>📋 نسخ الكود</button></div>')+
@@ -3069,10 +3075,21 @@ try{
         step(4,'الصق رابط النشر هنا (ينتهي بـ exec):</h3><input data-u dir="ltr" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec" style="width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:2px solid #cbd5e1;font-size:16px"><div data-m style="font-weight:bold;margin-top:6px"></div>')+
         '<div class="pi-row"><button class="abtn b-keypad" data-x>إغلاق</button></div></div>';
       bg.querySelector("[data-cs]").onclick=function(){var b=this;copy(scriptCode(l.k),function(){b.textContent="✓ نُسخ الكود";});};
-      bg.querySelector("[data-u]").oninput=function(){var u=this.value.trim(),m=bg.querySelector("[data-m]");if(!u){m.textContent="";return;}
-        if(!URLRE.test(u)){m.style.color="#b45309";m.textContent="الرابط غير مكتمل: يبدأ بـ script.google.com وينتهي بـ exec";return;}
-        m.style.color="#334155";m.textContent="⏳ جارٍ اختبار الربط…";
-        api({u:u,k:l.k},{action:"ping"}).then(function(){l.u=u;lset(l);lstate="";bg.remove();linkPanel();pullSoon(500);},function(e){m.style.color="#b91c1c";m.textContent=String(e&&e.message)==="key"?"⚠ الكود المنشور قديم. انسخ الكود من الخطوة ١ وانشره من جديد.":"⚠ لم ينجح الاتصال. تأكد أن Who has access = Anyone.";});};
+      var inp=bg.querySelector("[data-u]"),msg=bg.querySelector("[data-m]"),say=function(c,t){msg.style.color=c;msg.innerHTML=t;};
+      var test=function(u,adopted){
+        say("#334155","⏳ جارٍ اختبار الربط…");
+        api({u:u,k:l.k},{action:"ping"}).then(function(){l.u=u;delete l.p;lset(l);lstate="";bg.remove();linkPanel();pullSoon(500);},function(e){
+          l.p=u;lset(l);
+          if(String(e&&e.message)!=="key"){say("#b91c1c","⚠ لم ينجح الاتصال. تأكد أن Who has access = Anyone.");return;}
+          if(adopted)say("#b91c1c","⚠ الكود تغيّر بعد النشر. في Google: Deploy ← Manage deployments ← ✏️ ← Version: New version ← Deploy، ثم الصق الرابط هنا مرة أخرى.");
+          else{inp.value="";inp.placeholder="الصق الكود كاملًا هنا";say("#b45309","✓ الرابط صحيح ومحفوظ. بقيت خطوة: ارجع إلى صفحة Google، وانسخ الكود الموجود فيها كاملًا، والصقه في هذا المربع.");}
+        });};
+      inp.oninput=function(){var v=this.value.trim();if(!v){msg.textContent="";return;}
+        var c=v.match(/KEY\s*=\s*['"]([0-9a-f]{36})['"]/);
+        if(c){l.k=c[1];lset(l);inp.value="";if(l.p)test(l.p,true);else{inp.placeholder="https://script.google.com/macros/s/…/exec";say("#166534","✓ قُرئ الكود. الصق الآن رابط النشر.");}return;}
+        if(!URLRE.test(v)){say("#b45309","الرابط غير مكتمل: يبدأ بـ script.google.com وينتهي بـ exec");return;}
+        test(v,false);};
+      if(l.p){inp.placeholder="الصق الكود كاملًا هنا";say("#b45309","✓ الرابط محفوظ. انسخ الكود من صفحة Google كاملًا والصقه في هذا المربع.");}
     }
     bg.querySelectorAll("[data-x]").forEach(function(b){b.onclick=function(){bg.remove();};});
     bg.onclick=function(e){if(e.target===bg)bg.remove();};
@@ -3080,7 +3097,7 @@ try{
   }
   setInterval(function(){if(document.visibilityState==="visible")pull();},30000);
   document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")pullSoon(800);});
-  setTimeout(function(){pullSoon(100);},3000);
+  setTimeout(function(){lready(function(){pullSoon(100);banner();});},3000);
 
   var bn=null;
   function banner(){
