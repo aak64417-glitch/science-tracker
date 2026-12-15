@@ -2891,11 +2891,13 @@ try{
     var parts=String(name).trim().split(/\s+/).slice(0,3).map(norm).join(""), cand=[];
     if(parts.length>=6) list.forEach(function(st,i){var sp=String(st&&st.name||"").trim().split(/\s+/).slice(0,3).map(norm).join("");if(sp&&sp===parts)cand.push(i);});
     if(cand.length===1) return cand[0];
-    /* تطابق الاسم كاملًا مع تجاهل «بن / ابن» فقط */
-    var nb=function(x){return String(x||"").trim().split(/\s+/).filter(function(w){return !/^(بن|ابن|إبن)$/.test(w);}).map(norm).join("");},kb=nb(name),c2=[];
-    if(kb.length>=8) list.forEach(function(st,i){if(st&&nb(st.name)===kb)c2.push(i);});
-    return c2.length===1?c2[0]:-1;
+    return loose(list,name);
   }
+  /* كلمات الاسم دون «بن/ابن» */
+  function toks(x){var T=String(x||"").trim().split(/\s+/),o=[];for(var i=0;i<T.length;i++){var w=T[i];if(/^(بن|ابن|إبن)$/.test(w))continue;if(/^(عبد|ال|آل)$/.test(w)&&T[i+1]){w+=T[i+1];i++;}o.push(norm(w));}return o;}
+  /* 2 = الاسم نفسه، 1 = أحدهما مختصر من الآخر (الاسم الأول واسم الأب والعائلة متطابقة)، 0 = مختلف */
+  function same(a,b){if(a.join("")===b.join(""))return 2;var s=a.length<b.length?a:b,l=s===a?b:a;if(s.length<3||s[0]!==l[0]||s[1]!==l[1]||s[s.length-1]!==l[l.length-1])return 0;var j=0;l.forEach(function(w){if(w===s[j])j++;});return j===s.length?1:0;}
+  function loose(list,name){var k=toks(name),A=[],B=[];list.forEach(function(st,i){if(!st||!String(st.name||"").trim())return;var v=same(toks(st.name),k);if(v===2)A.push(i);else if(v)B.push(i);});return A.length===1?A[0]:(!A.length&&B.length===1?B[0]:-1);}
   function pending(){
     var o=load(),out=[];
     Object.keys(o.days).sort().forEach(function(d){
@@ -3013,8 +3015,14 @@ try{
   function P0(){var m=state.meta.parts;if(!m||typeof m!=="object")m=state.meta.parts={};m.cur=m.cur||0;m.done=m.done||{};m.hold=m.hold||{};m.max=m.max||{};m.alias=m.alias||{};return m;}
   function where(id,t){
     var q=id.split("|"),tt=String(t).split("|"),sem=SEMESTERS[+tt[0]-1],per=tt[1],g=target(q[1]);if(!g||!sem||(per!=="1"&&per!=="2"))return null;
-    var G=state.grades[g.grade],C=G&&G[sem]&&G[sem][g.cls];if(!C)return null;var al=P0().alias[q[1]+"|"+norm(q[2])],i=-1;if(al)(C.students||[]).forEach(function(st,j){if(i<0&&norm(st.name)===norm(al))i=j;});if(i<0)i=match(C.students||[],q[2]);if(i<0)return null;
-    var c=(state.meta.classColumns||{})[g.grade+"|"+sem+"|"+g.cls]||state.meta.columns;
+    var G=(state.grades[g.grade]||{})[sem];if(!G)return null;
+    var cls=g.cls,i=-1,al=P0().alias[q[1]+"|"+norm(q[2])],L=function(c){return (G[c]&&G[c].students)||[];};
+    if(al){var z=String(al).split("@@"),c0=z[1]||g.cls;L(c0).forEach(function(st,j){if(i<0&&st&&norm(st.name)===norm(z[0])){i=j;cls=c0;}});}
+    if(i<0){cls=g.cls;i=match(L(cls),q[2]);}
+    /* الطالب منقول إلى فصل آخر في الصف نفسه: يُرصد في فصله بالسجل إذا وُجد في فصل واحد فقط */
+    if(i<0){var H=[];CLASSES.forEach(function(c){if(c===g.cls)return;var j=match(L(c),q[2]);if(j>=0)H.push([c,j]);});if(H.length===1){cls=H[0][0];i=H[0][1];}}
+    if(i<0)return null;var C=G[cls];
+    var c=(state.meta.classColumns||{})[g.grade+"|"+sem+"|"+cls]||state.meta.columns;
     return {p:C.students[i].periods[per].p,n:normalizeColumnConfig(c).participation};
   }
   function emptyV(v){return v===null||v===undefined||String(v).trim()==="";}
@@ -3038,6 +3046,15 @@ try{
     return ch;
   }
   function typing(){var a=document.activeElement,k=document.getElementById("numKeypad");return (k&&k.classList.contains("open"))||(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&a.type!=="checkbox");}
+  /* كشف الأسماء: السجل هو المرجع، ويُرسل إلى الصندوق فيعتمده الدرس. رمز الفصل يبدأ بـ R، ويُجدَّد كل أسبوعين (تُحذف القديمة من الصندوق تلقائيًا) */
+  var RSIG="st_roster_sig_v1",rMem=null,rAt=0;
+  function sendRoster(l){
+    var it=[],sg=[],now=Date.now();GRADES.forEach(function(g){var G=(state.grades[g]||{})[state.meta.semester]||{};CLASSES.forEach(function(c){((G[c]||{}).students||[]).forEach(function(st,i){var nm=String(st&&st.name||"").replace(/\|/g," ").trim();if(!nm)return;var k=c.split("/")[0]+"/"+GRADE_NUM[g];it.push([k,nm,i]);sg.push(k+nm);});});});
+    if(!it.length||now-rAt<60000)return;var t=sg.join("|"),h=0;for(var i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;
+    var old=rMem||jget(RSIG);if(old.h===h&&old.u===l.u&&now-(old.t||0)<14*864e5)return;rAt=now;
+    var d=new Date(),day=d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-"+("0"+d.getDate()).slice(-2);
+    api(l,{action:"push",items:it.map(function(x){return [day+"|R"+x[0]+"|"+x[1],now+","+x[2]];})}).then(function(){rMem={h:h,t:now,u:l.u};try{localStorage.setItem(RSIG,JSON.stringify(rMem));}catch(e){}},function(){});
+  }
   function pull(manual){
     var l=lget();if(!l||!l.u||lbusy)return;
     var hasNames=GRADES.some(function(g){return SEMESTERS.some(function(sm){return CLASSES.some(function(c){var C=((state.grades[g]||{})[sm]||{})[c];return C&&(C.students||[]).some(function(st){return String(st.name||"").trim();});});});});
@@ -3049,7 +3066,8 @@ try{
       if(P0().cur!==since){pullSoon(500);return;}            /* استُبدلت البيانات أثناء الطلب: نعيد من جديد */
       if(!manual&&typing()){pullSoon(10000);return;}         /* المعلم يكتب درجة الآن: نؤجل دون فقد شيء */
       var m=P0(),held=Object.keys(m.hold).map(function(id){return [id,m.hold[id][0]];});
-      var ch=receive(held)+receive(j.items||[]);
+      sendRoster(l);
+      var ch=receive(held)+receive((j.items||[]).filter(function(x){return !/\|R\d/.test(x[0]);}));
       var moved=m.cur!==j.seq||held.length!==Object.keys(m.hold).length;m.cur=j.seq;
       var lim=new Date(Date.now()-120*864e5).toISOString().slice(0,10);Object.keys(m.done).forEach(function(id){if(id.slice(0,10)<lim){delete m.done[id];delete m.max[id];}});
       if(ch||moved){save(false);}
@@ -3062,15 +3080,15 @@ try{
   function copy(t,ok){var fb=function(){var a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;top:0;opacity:0";document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,t.length);try{document.execCommand("copy");ok();}catch(e){}a.remove();};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,fb);else fb();}
   function linkCode(l){return "DURUS-LINK:"+btoa(unescape(encodeURIComponent(JSON.stringify({u:l.u,k:l.k}))));}
   /* ===== معالجة ما لم يُرصد: خانات ممتلئة غير مكتملة، أو اسم مكتوب بشكل مختلف ===== */
-  function namesOf(id,t){var q=id.split("|"),g=target(q[1]),sem=SEMESTERS[+String(t).split("|")[0]-1],C=g&&((state.grades[g.grade]||{})[sem]||{})[g.cls];
-    var tk=function(x){return String(x).trim().split(/\s+/).map(norm).filter(function(w){return w!=="بن"&&w!=="ابن";});},a=tk(q[2]);
-    return (C&&C.students||[]).map(function(st){return String(st.name||"").trim();}).filter(Boolean).map(function(nm){var b=tk(nm),k=0;a.forEach(function(w,i){if(b.indexOf(w)>=0)k+=i===0?2:1;});return [nm,k];}).sort(function(x,y){return y[1]-x[1]||x[0].localeCompare(y[0],"ar");});}
+  function namesOf(id,t){var q=id.split("|"),g=target(q[1]),sem=SEMESTERS[+String(t).split("|")[0]-1],G=g&&(state.grades[g.grade]||{})[sem],a=toks(q[2]),O=[];if(!G)return O;
+    CLASSES.forEach(function(c){((G[c]||{}).students||[]).forEach(function(st){var nm=String(st&&st.name||"").trim();if(!nm)return;var b=toks(nm),k=c===g.cls?.5:0;a.forEach(function(w,i){if(b.indexOf(w)>=0)k+=i===0?1.5:1;});O.push([nm,k,c]);});});
+    return O.sort(function(x,y){return y[1]-x[1]||x[0].localeCompare(y[0],"ar");}).map(function(x){x[3]=n(x[2].split("/")[0])+"/"+n(GRADE_NUM[g.grade]);return x;});}
   function holdHTML(h,ks){
     if(!ks.length)return "";
     var F=ks.filter(function(id){return h[id][1]==="full";}),M=ks.filter(function(id){return h[id][1]!=="full";});
     var head=function(id){var q=id.split("|");return '<b>'+esc(q[2])+'</b> <span style="color:#64748b">— الفصل '+esc(kz(q[1]))+' — '+esc(dayLabel(q[0]))+'</span>';};
     var row='display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid #e2e8f0',ig=function(id){return '<button class="abtn" style="background:#64748b;color:#fff" data-ig="'+esc(id)+'">تجاهل</button>';};
-    return (M.length?'<div class="pi-it"><h3 class="pi-miss">✗ أسماء تحتاج ربطًا ('+n(M.length)+')</h3><div style="font-weight:bold;color:#475569">اختر اسم الطالب كما هو في السجل. يُحفظ الربط فلا يُسأل عنه مرة أخرى.</div>'+M.map(function(id){var L=namesOf(id,h[id][0]);return '<div style="'+row+'"><span style="flex:1 1 260px">'+head(id)+'</span><select data-al="'+esc(id)+'" style="font:inherit;font-weight:bold;padding:8px;border-radius:10px;border:2px solid #cbd5e1;max-width:100%"><option value="">— اختر الطالب —</option>'+L.map(function(x){return '<option>'+esc(x[0])+'</option>';}).join("")+'</select>'+ig(id)+'</div>';}).join("")+'</div>':'')+
+    return (M.length?'<div class="pi-it"><h3 class="pi-miss">✗ أسماء تحتاج ربطًا ('+n(M.length)+')</h3><div style="font-weight:bold;color:#475569">اختر الطالب كما هو في السجل، من فصله أو من أي فصل في الصف نفسه. وإن لم يكن طالبًا عندك فاضغط «تجاهل».</div>'+M.map(function(id){var L=namesOf(id,h[id][0]);return '<div style="'+row+'"><span style="flex:1 1 260px">'+head(id)+'</span><select data-al="'+esc(id)+'" style="font:inherit;font-weight:bold;padding:8px;border-radius:10px;border:2px solid #cbd5e1;max-width:100%"><option value="">— اختر الطالب —</option>'+L.map(function(x){return '<option value="'+esc(x[0]+"@@"+x[2])+'">'+esc(x[0])+' ('+x[3]+')</option>';}).join("")+'</select>'+ig(id)+'</div>';}).join("")+'</div>':'')+
       (F.length?'<div class="pi-it"><h3 class="pi-full">⚠ خانات ممتلئة لكن درجتها غير مكتملة ('+n(F.length)+')</h3><div style="font-weight:bold;color:#475569">«ضع ١» يستبدل أول خانة ناقصة (صفر أو أقل من ١) بدرجة ١.</div>'+F.map(function(id){var w=where(id,h[id][0]),sm=0;if(w)for(var k=0;k<w.n;k++)sm+=num(w.p[k]);return '<div style="'+row+'"><span style="flex:1 1 260px">'+head(id)+(w?' <b style="color:#b45309">'+n(Math.round(sm*100)/100)+' من '+n(w.n)+'</b>':'')+'</span><button class="abtn b-analysis" data-rp="'+esc(id)+'">ضع ١</button>'+ig(id)+'</div>';}).join("")+(F.length>1?'<div class="pi-row"><button class="abtn b-analysis" data-rpa>ضع ١ لجميعهم ('+n(F.length)+')</button><button class="abtn" style="background:#64748b;color:#fff" data-iga>تجاهل جميعهم</button></div>':'')+'</div>':'');
   }
   function wireHold(bg){
