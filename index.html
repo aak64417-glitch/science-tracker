@@ -2890,7 +2890,11 @@ try{
     if(hit>=0) return hit;
     var parts=String(name).trim().split(/\s+/).slice(0,3).map(norm).join(""), cand=[];
     if(parts.length>=6) list.forEach(function(st,i){var sp=String(st&&st.name||"").trim().split(/\s+/).slice(0,3).map(norm).join("");if(sp&&sp===parts)cand.push(i);});
-    return cand.length===1?cand[0]:-1;
+    if(cand.length===1) return cand[0];
+    /* تطابق الاسم كاملًا مع تجاهل «بن / ابن» فقط */
+    var nb=function(x){return String(x||"").trim().split(/\s+/).filter(function(w){return !/^(بن|ابن|إبن)$/.test(w);}).map(norm).join("");},kb=nb(name),c2=[];
+    if(kb.length>=8) list.forEach(function(st,i){if(st&&nb(st.name)===kb)c2.push(i);});
+    return c2.length===1?c2[0]:-1;
   }
   function pending(){
     var o=load(),out=[];
@@ -3006,26 +3010,30 @@ try{
     return fetch(l.u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),signal:ctl?ctl.signal:undefined})
       .then(function(r){return r.json();}).then(function(j){clearTimeout(tm);if(!j||!j.ok)throw new Error(j&&j.error||"server");return j;},function(e){clearTimeout(tm);throw e;});
   }
-  function P0(){var m=state.meta.parts;if(!m||typeof m!=="object")m=state.meta.parts={};m.cur=m.cur||0;m.done=m.done||{};m.hold=m.hold||{};return m;}
+  function P0(){var m=state.meta.parts;if(!m||typeof m!=="object")m=state.meta.parts={};m.cur=m.cur||0;m.done=m.done||{};m.hold=m.hold||{};m.max=m.max||{};m.alias=m.alias||{};return m;}
   function where(id,t){
     var q=id.split("|"),tt=String(t).split("|"),sem=SEMESTERS[+tt[0]-1],per=tt[1],g=target(q[1]);if(!g||!sem||(per!=="1"&&per!=="2"))return null;
-    var G=state.grades[g.grade],C=G&&G[sem]&&G[sem][g.cls];if(!C)return null;var i=match(C.students||[],q[2]);if(i<0)return null;
+    var G=state.grades[g.grade],C=G&&G[sem]&&G[sem][g.cls];if(!C)return null;var al=P0().alias[q[1]+"|"+norm(q[2])],i=-1;if(al)(C.students||[]).forEach(function(st,j){if(i<0&&norm(st.name)===norm(al))i=j;});if(i<0)i=match(C.students||[],q[2]);if(i<0)return null;
     var c=(state.meta.classColumns||{})[g.grade+"|"+sem+"|"+g.cls]||state.meta.columns;
     return {p:C.students[i].periods[per].p,n:normalizeColumnConfig(c).participation};
   }
   function emptyV(v){return v===null||v===undefined||String(v).trim()==="";}
-  function put(id,t){var w=where(id,t);if(!w)return "miss";for(var k=0;k<w.n;k++)if(emptyV(w.p[k])){w.p[k]=1;return "ok";}return "full";}
+  function put(id,t){var w=where(id,t);if(!w)return "miss";for(var k=0;k<w.n;k++)if(emptyV(w.p[k])){w.p[k]=1;return "ok";}var sum=0;for(k=0;k<w.n;k++)sum+=num(w.p[k]);return sum>=w.n?"max":"full";}
+  function colN(id,t){var w=where(id,t);return w?w.n:0;}
   function unput(id,t){var w=where(id,t);if(!w)return;for(var k=w.n-1;k>=0;k--)if(String(w.p[k]).trim()==="1"){w.p[k]="";return;}}
   /* يعيد عدد التغييرات التي حدثت في الخانات */
   function receive(items){
     var m=P0(),o=load(),ch=0;
+    var back=function(id,was){if(m.max[id])delete m.max[id];else{unput(id,was);ch++;}};   /* المكتمل لم يأخذ خانة فلا يُمسح منه شيء */
+    /* من اكتملت خاناته (١٠ من ١٠) ثم زاد المعلم عدد الخانات: تُرصد مشاركته في الخانة الجديدة */
+    Object.keys(m.max).forEach(function(id){var t=m.done[id];if(!t){delete m.max[id];return;}if(colN(id,t)>m.max[id]&&put(id,t)==="ok"){delete m.max[id];ch++;}});
     items.forEach(function(x){
       var id=x[0],t=x[1],q=id.split("|"),was=m.done[id];
-      if(!t){if(was){unput(id,was);ch++;}delete m.done[id];delete m.hold[id];return;}
+      if(!t){if(was)back(id,was);delete m.done[id];delete m.hold[id];return;}
       if(was===t)return;
       if(!was&&(o.sent[id]||o.sent[q[0]+"|"+q[1]]))return;   /* نُقل سابقًا باللصق */
-      if(was){unput(id,was);delete m.done[id];ch++;}
-      var r=put(id,t);if(r==="ok"){m.done[id]=t;delete m.hold[id];ch++;}else m.hold[id]=[t,r];
+      if(was){back(id,was);delete m.done[id];}
+      var r=put(id,t);if(r==="ok"){m.done[id]=t;delete m.hold[id];ch++;}else if(r==="max"){m.done[id]=t;m.max[id]=colN(id,t);delete m.hold[id];}else m.hold[id]=[t,r];
     });
     return ch;
   }
@@ -3042,8 +3050,8 @@ try{
       if(!manual&&typing()){pullSoon(10000);return;}         /* المعلم يكتب درجة الآن: نؤجل دون فقد شيء */
       var m=P0(),held=Object.keys(m.hold).map(function(id){return [id,m.hold[id][0]];});
       var ch=receive(held)+receive(j.items||[]);
-      var moved=m.cur!==j.seq;m.cur=j.seq;
-      var lim=new Date(Date.now()-120*864e5).toISOString().slice(0,10);Object.keys(m.done).forEach(function(id){if(id.slice(0,10)<lim)delete m.done[id];});
+      var moved=m.cur!==j.seq||held.length!==Object.keys(m.hold).length;m.cur=j.seq;
+      var lim=new Date(Date.now()-120*864e5).toISOString().slice(0,10);Object.keys(m.done).forEach(function(id){if(id.slice(0,10)<lim){delete m.done[id];delete m.max[id];}});
       if(ch||moved){save(false);}
       if(ch){renderAll();showToastMsg("✓ وصلت مشاركات الدروس ورُصدت تلقائيًا ("+n(ch)+")",false);}
       else if(manual)showToastMsg("✓ السجل محدّث، لا جديد",false);
@@ -3053,17 +3061,44 @@ try{
   function pullSoon(ms){clearTimeout(lt);lt=setTimeout(function(){pull();},ms);}
   function copy(t,ok){var fb=function(){var a=document.createElement("textarea");a.value=t;a.style.cssText="position:fixed;top:0;opacity:0";document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,t.length);try{document.execCommand("copy");ok();}catch(e){}a.remove();};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,fb);else fb();}
   function linkCode(l){return "DURUS-LINK:"+btoa(unescape(encodeURIComponent(JSON.stringify({u:l.u,k:l.k}))));}
+  /* ===== معالجة ما لم يُرصد: خانات ممتلئة غير مكتملة، أو اسم مكتوب بشكل مختلف ===== */
+  function namesOf(id,t){var q=id.split("|"),g=target(q[1]),sem=SEMESTERS[+String(t).split("|")[0]-1],C=g&&((state.grades[g.grade]||{})[sem]||{})[g.cls];
+    var tk=function(x){return String(x).trim().split(/\s+/).map(norm).filter(function(w){return w!=="بن"&&w!=="ابن";});},a=tk(q[2]);
+    return (C&&C.students||[]).map(function(st){return String(st.name||"").trim();}).filter(Boolean).map(function(nm){var b=tk(nm),k=0;a.forEach(function(w,i){if(b.indexOf(w)>=0)k+=i===0?2:1;});return [nm,k];}).sort(function(x,y){return y[1]-x[1]||x[0].localeCompare(y[0],"ar");});}
+  function holdHTML(h,ks){
+    if(!ks.length)return "";
+    var F=ks.filter(function(id){return h[id][1]==="full";}),M=ks.filter(function(id){return h[id][1]!=="full";});
+    var head=function(id){var q=id.split("|");return '<b>'+esc(q[2])+'</b> <span style="color:#64748b">— الفصل '+esc(kz(q[1]))+' — '+esc(dayLabel(q[0]))+'</span>';};
+    var row='display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid #e2e8f0',ig=function(id){return '<button class="abtn" style="background:#64748b;color:#fff" data-ig="'+esc(id)+'">تجاهل</button>';};
+    return (M.length?'<div class="pi-it"><h3 class="pi-miss">✗ أسماء تحتاج ربطًا ('+n(M.length)+')</h3><div style="font-weight:bold;color:#475569">اختر اسم الطالب كما هو في السجل. يُحفظ الربط فلا يُسأل عنه مرة أخرى.</div>'+M.map(function(id){var L=namesOf(id,h[id][0]);return '<div style="'+row+'"><span style="flex:1 1 260px">'+head(id)+'</span><select data-al="'+esc(id)+'" style="font:inherit;font-weight:bold;padding:8px;border-radius:10px;border:2px solid #cbd5e1;max-width:100%"><option value="">— اختر الطالب —</option>'+L.map(function(x){return '<option>'+esc(x[0])+'</option>';}).join("")+'</select>'+ig(id)+'</div>';}).join("")+'</div>':'')+
+      (F.length?'<div class="pi-it"><h3 class="pi-full">⚠ خانات ممتلئة لكن درجتها غير مكتملة ('+n(F.length)+')</h3><div style="font-weight:bold;color:#475569">«ضع ١» يستبدل أول خانة ناقصة (صفر أو أقل من ١) بدرجة ١.</div>'+F.map(function(id){var w=where(id,h[id][0]),sm=0;if(w)for(var k=0;k<w.n;k++)sm+=num(w.p[k]);return '<div style="'+row+'"><span style="flex:1 1 260px">'+head(id)+(w?' <b style="color:#b45309">'+n(Math.round(sm*100)/100)+' من '+n(w.n)+'</b>':'')+'</span><button class="abtn b-analysis" data-rp="'+esc(id)+'">ضع ١</button>'+ig(id)+'</div>';}).join("")+(F.length>1?'<div class="pi-row"><button class="abtn b-analysis" data-rpa>ضع ١ لجميعهم ('+n(F.length)+')</button><button class="abtn" style="background:#64748b;color:#fff" data-iga>تجاهل جميعهم</button></div>':'')+'</div>':'');
+  }
+  function wireHold(bg){
+    var m=P0(),fin=function(msg){save(false);renderAll();banner();var y=bg.querySelector(".pi-pn").scrollTop;bg.remove();linkPanel2();var p=document.querySelector(".pi-bg .pi-pn");if(p)p.scrollTop=y;showToastMsg(msg,false);};
+    var skip=function(id){if(!m.hold[id])return;m.done[id]=m.hold[id][0];m.max[id]=999;delete m.hold[id];};
+    var rep=function(id){var x=m.hold[id],w=x&&where(id,x[0]);if(!w)return 0;for(var k=0;k<w.n;k++)if(isAbsentVal(w.p[k])||num(w.p[k])<1){w.p[k]=1;m.done[id]=x[0];delete m.hold[id];return 1;}return 0;};
+    var each=function(q,f){bg.querySelectorAll(q).forEach(f);};
+    var F=function(){return Object.keys(m.hold).filter(function(id){return m.hold[id][1]==="full";});};
+    each("[data-ig]",function(b){b.onclick=function(){skip(b.dataset.ig);fin("✓ تم التجاهل");};});
+    each("[data-rp]",function(b){b.onclick=function(){if(rep(b.dataset.rp))fin("✓ رُصدت الدرجة");};});
+    each("[data-rpa]",function(b){b.onclick=function(){if(!confirm("استبدال خانة ناقصة واحدة بدرجة ١ لكل طالب في القائمة؟"))return;var k=0;F().forEach(function(id){k+=rep(id);});fin("✓ رُصدت ("+n(k)+")");};});
+    each("[data-iga]",function(b){b.onclick=function(){if(!confirm("تجاهل هذه المشاركات؟ لن تُرصد في السجل."))return;F().forEach(skip);fin("✓ تم التجاهل");};});
+    each("[data-al]",function(b){b.onchange=function(){if(!b.value)return;var id=b.dataset.al,q=id.split("|");m.alias[q[1]+"|"+norm(q[2])]=b.value;
+      receive(Object.keys(m.hold).filter(function(i){var z=i.split("|");return z[1]===q[1]&&norm(z[2])===norm(q[2]);}).map(function(i){return [i,m.hold[i][0]];}));fin("✓ رُبط الاسم");};});
+  }
   function linkPanel(){lready(linkPanel2);}
   function linkPanel2(){
     var l=lget();if(!l){l={k:newKey()};lset(l);}
     var bg=document.createElement("div");bg.className="pi-bg";
     var step=function(i,t){return '<div class="pi-it"><h3><b style="background:#0f766e;color:#fff;border-radius:50%;width:28px;height:28px;display:inline-grid;place-items:center">'+n(i)+'</b> '+t+'</div>';};
     if(l.u){
+      var H0=P0().hold;receive(Object.keys(H0).map(function(id){return [id,H0[id][0]];}));
       var h=P0().hold,ks=Object.keys(h);
       bg.innerHTML='<div class="pi-pn"><h2>🔗 الربط الآلي مع منصة الدروس</h2><div class="pi-note" style="background:'+(lstate?"#fee2e2":"#dcfce7")+'">'+(lstate==="key"?"⚠ مفتاح الصندوق تغيّر. ألغِ الربط وأعده.":lstate?"⚠ تعذر آخر اتصال. سيُعاد تلقائيًا.":"✓ الربط يعمل. المشاركات المعتمدة تصل وتُرصد تلقائيًا في الفترة التي تختارها في الدرس.")+'</div>'+
-        (ks.length?'<div class="pi-it"><h3>لم تُرصد بعد ('+n(ks.length)+') — يُعاد رصدها تلقائيًا بعد معالجة السبب</h3>'+ks.map(function(id){var q=id.split("|");return '<div class="'+(h[id][1]==="full"?"pi-full":"pi-miss")+'">'+(h[id][1]==="full"?"⚠ خانات المشاركة ممتلئة: ":"✗ الاسم غير موجود في السجل: ")+esc(q[2])+" — "+esc(kz(q[1]))+" — "+esc(dayLabel(q[0]))+'</div>';}).join("")+'</div>':'')+
+        holdHTML(h,ks)+
         '<div class="pi-note">في كل جهاز تعرض منه الدروس: افتح أي درس ← «📊 المشاركون» ← «تفعيل النقل الآلي»، والصق رمز الربط مرة واحدة. لا تشارك الرمز مع أحد.</div>'+
         '<div class="pi-row"><button class="abtn b-analysis" data-cl>📋 نسخ رمز الربط</button><button class="abtn b-import" data-now>🔄 تحديث الآن</button><button class="abtn b-keypad" data-x>إغلاق</button><button class="abtn" style="background:#b91c1c;color:#fff" data-un>إلغاء الربط</button></div></div>';
+      wireHold(bg);
       bg.querySelector("[data-cl]").onclick=function(){var b=this;copy(linkCode(l),function(){b.textContent="✓ نُسخ رمز الربط";});};
       bg.querySelector("[data-now]").onclick=function(){bg.remove();pull(true);};
       bg.querySelector("[data-un]").onclick=function(){if(!confirm("إلغاء الربط الآلي؟ الدرجات المرصودة تبقى كما هي."))return;ldel();lstate="";bg.remove();};
