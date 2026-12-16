@@ -1,4 +1,4 @@
-const CACHE_NAME = "science-tracker-v32-roster";
+const CACHE_NAME = "science-tracker-v33-scores";
 const ASSETS = [
   "./",
   "./index.html",
