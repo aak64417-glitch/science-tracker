@@ -2853,7 +2853,7 @@ try{
   var GBY={"١":"الأول المتوسط","٢":"الثاني المتوسط","٣":"الثالث المتوسط"};
   function kz(s){return String(s||"").replace(/\d/g,function(d){return AR[d];}).trim();}
   function n(x){return String(x).replace(/\d/g,function(d){return AR[d];});}
-  function norm(s){return String(s||"").replace(/[ً-ْـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g,"");}
+  function norm(s){return String(s||"").replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,"").replace(/\u06cc/g,"ي").replace(/\u06a9/g,"ك").replace(/[ً-ْـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/\s+/g,"");}
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];});}
   /* على الآيباد يكون لكل تطبيق مثبّت تخزين مستقل، فتصل المشاركات بالنسخ واللصق إلى «صندوق الوارد» الخاص بالسجل */
   var INBOX="st_part_inbox_v1", SENT="st_part_sent_v1";
@@ -3007,9 +3007,9 @@ try{
     "    return out({ok:false,error:'action'});",
     "  } finally { lock.releaseLock(); }",
     "}"].join("\n");}
-  function api(l,body){
+  function api(l,body,bye){
     body.key=l.k;var ctl=window.AbortController?new AbortController():null,tm=setTimeout(function(){if(ctl)ctl.abort();},25000);
-    return fetch(l.u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),signal:ctl?ctl.signal:undefined})
+    return fetch(l.u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),keepalive:!!bye&&(body.items||[]).length<200,signal:ctl?ctl.signal:undefined})
       .then(function(r){return r.json();}).then(function(j){clearTimeout(tm);if(!j||!j.ok)throw new Error(j&&j.error||"server");return j;},function(e){clearTimeout(tm);throw e;});
   }
   function P0(){var m=state.meta.parts;if(!m||typeof m!=="object")m=state.meta.parts={};m.cur=m.cur||0;m.done=m.done||{};m.hold=m.hold||{};m.max=m.max||{};m.alias=m.alias||{};return m;}
@@ -3057,9 +3057,15 @@ try{
   }
   /* درجة المشاركة (من ١٠) لكل طالب: تُرسل إلى صندوق المعلم الخاص ليختار الدرس الأقل مشاركة في «تحقّق من فهمك» ويستبعد من أكمل ١٠.
      رمز الفصل «R1/3s». يُرسل ما تغيّر فقط، ويُعاد الكل أول كل شهر (التاريخ ثابت = أول الشهر حتى لا يمتلئ الصندوق). */
-  var SSIG="st_scores_sig_v1",sMem=null,sAt=0;
-  function sendScores(l){
-    var now=Date.now();if(now-sAt<20000)return;
+  var SSIG="st_scores_sig_v1",sMem=null,sAt=0,sBusy=false,sLoc=null;
+  /* نسخة على الجهاز نفسه يقرؤها الدرس فورًا دون إنترنت (إن كان التطبيقان في المتصفح نفسه) */
+  function localScores(V,now){
+    var old=sLoc||{},m={},ch=false;Object.keys(V).forEach(function(k){var v=V[k].join(",");if(old[k]&&old[k][0]===v)m[k]=old[k];else{m[k]=[v,now];ch=true;}});
+    if(!ch&&Object.keys(old).length===Object.keys(m).length)return;sLoc=m;
+    try{var q=indexedDB.open("durus-link",1);q.onupgradeneeded=function(){q.result.createObjectStore("kv");};q.onsuccess=function(){try{q.result.transaction("kv","readwrite").objectStore("kv").put(JSON.stringify(Object.keys(m).map(function(k){return [k,Math.floor(m[k][1]/1000)+","+m[k][0]];})),"scores-local");}catch(e){}};}catch(e){}
+  }
+  function sendScores(l,force){
+    var now=Date.now();
     var d=new Date(),day=d.getFullYear()+"-"+("0"+(d.getMonth()+1)).slice(-2)+"-01",V={};
     GRADES.forEach(function(g){CLASSES.forEach(function(c){SEMESTERS.forEach(function(sm,si){
       var C=((state.grades[g]||{})[sm]||{})[c],cols=normalizeColumnConfig((state.meta.classColumns||{})[g+"|"+sm+"|"+c]||state.meta.columns).participation;
@@ -3068,10 +3074,15 @@ try{
         var k="R"+c.split("/")[0]+"/"+GRADE_NUM[g]+"s|"+nm,v=V[k]=V[k]||[10,10,0,0,0,0];v[si]=cols;
         ["1","2"].forEach(function(p,pi){var P=st.periods&&st.periods[p];v[2+si*2+pi]=P&&P.p?weightedSectionScore(P.p,cols,1,10):0;});
       });});});});
+    /* اسم رُبط يدويًا بكتابة مختلفة: تُرسل درجته بكتابة الدروس أيضًا حتى يُستبعد إن أكمل */
+    var al=P0().alias;Object.keys(al).forEach(function(a){var q=a.split("|"),g=target(q[0]),z=String(al[a]).split("@@");if(!g||!q[1])return;var d="/"+GRADE_NUM[g.grade]+"s|",c=(z[1]||g.cls).split("/")[0],src=null;
+      Object.keys(V).forEach(function(k){if(!src&&k.indexOf("R"+c+d)===0&&norm(k.split("|")[1])===norm(z[0]))src=V[k];});var k2="R"+g.cls.split("/")[0]+d+q[1];if(src&&!V[k2])V[k2]=src;});
+    if(!Object.keys(V).length)return;localScores(V,now);
+    if(!l||!l.u||sBusy||(!force&&now-sAt<8000))return;
     var old=sMem||jget(SSIG);if(old.u!==l.u||old.d!==day||!old.m)old={u:l.u,d:day,m:{}};
     var it=[],m={};Object.keys(V).forEach(function(k){m[k]=V[k].join(",");if(old.m[k]!==m[k])it.push([day+"|"+k,Math.floor(now/1000)+","+m[k]]);});
-    if(!it.length)return;sAt=now;
-    api(l,{action:"push",items:it}).then(function(){sMem={u:l.u,d:day,m:m};try{localStorage.setItem(SSIG,JSON.stringify(sMem));}catch(e){}},function(){});
+    if(!it.length)return;sAt=now;sBusy=true;
+    api(l,{action:"push",items:it},force).then(function(){sBusy=false;sMem={u:l.u,d:day,m:m};try{localStorage.setItem(SSIG,JSON.stringify(sMem));}catch(e){}},function(){sBusy=false;sAt=Date.now()+12000;});
   }
   function pull(manual){
     var l=lget();if(!l||!l.u||lbusy)return;
@@ -3168,7 +3179,9 @@ try{
     document.body.appendChild(bg);
   }
   setInterval(function(){if(document.visibilityState==="visible")pull();},30000);
-  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")pullSoon(800);});
+  /* الدرجات تُرسل فور تغيّرها، حتى أثناء الكتابة، وعند مغادرة السجل: فلا يظهر في الدرس اسم من أكمل للتو */
+  setInterval(function(){if(document.visibilityState==="visible")sendScores(lget());},5000);
+  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")pullSoon(800);else sendScores(lget(),true);});
   setTimeout(function(){lready(function(){pullSoon(100);banner();});},3000);
 
   var bn=null;
